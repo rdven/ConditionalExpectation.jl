@@ -173,7 +173,7 @@ end
 
 function step_functions(knots::Vector{<:Real})
     t = sort(knots)
-    return [StepFunction(t[i], t[i+1], i == (length(t) - 1)) for i in 1:length(t)-1]
+    return [StepFunction(t[i], t[i+1], t[i+1] == t[end]) for i in 1:length(t)-1]
 end
 
 function bsplines(knots::Vector{<:Real}, degree::Int64)

@@ -10,12 +10,14 @@ include("basis_functions.jl")
 include("constraints.jl")
 include("regularization.jl")
 include("fit.jl")
+include("hyperparams.jl")
 
 export ConditionalMeanResult, conditional_mean, ci, LinearConstraint
 
 struct ConditionalMeanResult
     interpolator::BasisFunction
     bootstrap_interpolators::Vector{BasisFunction}
+    λ::Float64
 end
 
 function (r::ConditionalMeanResult)(x::Real)
@@ -29,7 +31,8 @@ end
 function Base.adjoint(r::ConditionalMeanResult)
     return ConditionalMeanResult(
         deriv(r.interpolator),
-        [deriv(b) for b in r.bootstrap_interpolators]
+        [deriv(b) for b in r.bootstrap_interpolators],
+        r.λ
     )
 end
 
@@ -74,6 +77,15 @@ function _get_support_points(bounds, support_points, support_count, support_stra
     end
 end
 
+function _normalize_method(method::Symbol)
+    method === :splines        && return :spline
+    method === :steps          && return :step
+    method === :polynomials    && return :polynomial
+    method === :trigonometrics && return :trigonometric
+    method === :periodics      && return :periodic
+    return method
+end
+
 function _get_basis(method, degree, bounds, knots)
     if method === :polynomial
         return polynomials(degree)
@@ -108,11 +120,14 @@ function conditional_mean(
     support_points::Union{Nothing,Vector{<:Real}}=nothing,
     support_count::Union{Nothing,Int}=nothing,
     support_strategy::Symbol=:equidistant,
-    λ::Real=1.0,
+    λ::Union{Nothing,Real}=nothing,
     regularization_order::Int=1,
     constraints::Vector{LinearConstraint}=LinearConstraint[],
-    bootstrap::Int=100
+    bootstrap::Int=100,
+    test_frac::Real=0.1,
+    scan_rep::Int=10
 )::ConditionalMeanResult
+    method = _normalize_method(method)
     n = length(x)
     xf = Float64.(x)
     yf = Float64.(y)
@@ -125,12 +140,21 @@ function conditional_mean(
 
     support_pts = _get_support_points(bounds, support_points, support_count, support_strategy, xf)
     basis = _get_basis(method, degree, bounds, support_pts)
-    R = λ .* compute_l2_regularization_matrix(bounds, basis, regularization_order)
+    R_base = compute_l2_regularization_matrix(bounds, basis, regularization_order)
     w = isnothing(sy) ? ones(Float64, n) : 1.0 ./ Float64.(sy) .^ 2
     c = _localize_constraints(constraints, basis, support_pts)
 
     # Evaluate every basis function on every data point once; reuse Φ for all bootstrap fits.
     Φ = _compute_design_matrix(xf, basis)
+
+    λ_chosen = if !isnothing(λ)
+        Float64(λ)
+    elseif method === :step && regularization_order > 0
+        0.0  # derivative-based regularization is meaningless for step functions
+    else
+        _scan_lambda(Φ, yf, w, R_base, c, n, test_frac, scan_rep)
+    end
+    R = (n * λ_chosen) .* R_base
 
     status, _, α_raw = _fit_with_Φ(Φ, yf, w, R, c)
     if isnothing(α_raw)
@@ -149,7 +173,7 @@ function conditional_mean(
         end
     end
 
-    return ConditionalMeanResult(interp, boot_interps)
+    return ConditionalMeanResult(interp, boot_interps, λ_chosen)
 end
 
 function conditional_mean(
@@ -157,8 +181,18 @@ function conditional_mean(
     x::Union{String,Symbol},
     y::Union{String,Symbol},
     sy::Union{Nothing,String,Symbol}=nothing,
+    group::Union{Nothing,String,Symbol}=nothing,
     kwargs...
 )::ConditionalMeanResult
+    if !isnothing(group)
+        !isnothing(sy) && error(
+            "sy is not supported with group averaging: the canonical transformation " *
+            "of sy for group means is ambiguous. Compute group-level sy manually and " *
+            "pass it as a vector to conditional_mean(x, y, sy; ...)."
+        )
+        agg = combine(groupby(df, group), x => mean => x, y => mean => y)
+        return conditional_mean(Float64.(agg[!, x]), Float64.(agg[!, y]); kwargs...)
+    end
     xv = Float64.(df[!, x])
     yv = Float64.(df[!, y])
     syv = isnothing(sy) ? nothing : Float64.(df[!, sy])
