@@ -3,8 +3,10 @@
 A lightweight package for fitting estimates of conditional expectation values, subject to model choices, regularization, and constraints.
 
 ## Setting
-We consider two continuous random variables $X$ and $Y$, where $X$ is bounded on $[a,b]$. We want to estimate $f(x):=\mathbb{E}(Y|X=x)$, assuming it exists. We do so by representing $f(x)=\sum_{b \in B} \alpha_b g_b(x)$ for some ensemble of basis functions. Derived from the least-squares approximation property of the conditional mean, we seek the minimum of
+We consider two continuous random variables $X$ and $Y$, where $X$ is bounded on $[a,b]$. We want to estimate $$f(x):=\mathbb{E}(Y|X=x)$$, assuming it exists. We do so by representing $f(x)=\sum_{b \in B} \alpha_b g_b(x)$ for some ensemble of basis functions. Derived from the least-squares approximation property of the conditional mean, we seek the minimum of
+
 $$L(\alpha)=\sum_{i=1}^n w_i \left(y_i - \sum_{b \in B} \alpha_b g_b(x_i)\right)^2+ n\lambda \cdot \alpha^t R \alpha$$
+
 for appropriate weights $w_i$, a regularization matrix $R$, and the regularization strength $\lambda$. The penalty is proportional to $n$ so that the balance between fit and regularization remains stable as the sample size changes — $\lambda$ is interpretable independently of $n$. We compute $R$ such that it penalizes
 $$\int_{a}^b (f^{(k)}(x))^2dx$$
 with $k=0,1,2,\ldots$ the $k$-th order derivative. The weights used for estimation are $w_i=1$ by default; if standard deviations for the $y_i$ are provided, $w_i = \sigma_i^{-2}$.
