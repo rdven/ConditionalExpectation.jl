@@ -5,7 +5,9 @@
 
 # one can overwrite this for certain types of basis functions for exact results
 function integral(f::BasisFunction, a::Real, b::Real)
-    return quadgk(f, a, b)[1]
+    # atol guards against quadgk hitting maxevals on integrals whose true value
+    # is exactly 0 (e.g. trig orthogonality), where rtol * 0 never converges.
+    return quadgk(f, a, b; atol=1e-10)[1]
 end
 
 function compute_l2_regularization_matrix(interval::Tuple{Real,Real}, basis::Vector{<:BasisFunction}, derivative::Int64)

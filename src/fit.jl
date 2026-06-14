@@ -5,75 +5,43 @@
 
 export fit_optimal_parameters
 
-function fit_optimal_parameters(x::Vector{Float64}, y::Vector{Float64}, w::Vector{Float64}, R::Matrix{Float64}, b::Vector{<:BasisFunction}, c::Union{Nothing,Vector{LinearExpressionEvaluationResult}})
-    n = length(x)
-    m = length(b)
-
-    # data consistency sanity checks
-    if length(y) != n
-        error("x and y must have same length: $(length(x)) != $(length(y))")
-    end
-    if length(w) != n
-        error("x and w must have same length: $(length(x)) != $(length(w))")
-    end
-    if size(R) != (m, m)
-        error("regularization matrix must fit shape of basis function ensemble: $(size(R)) != ($(m), $(m))")
-    end
-
-    # compute linear and quadratic data terms of the data loss
-    M = zeros(Float64, m, m)
-    for i ∈ 1:m
-        bi = b[i]
-        for j ∈ 1:m
-            bj = b[j]
-            for k ∈ 1:n
-                M[i, j] += w[k] * bi(x[k]) * bj(x[k])
-            end
-        end
-    end
-    v = zeros(Float64, m)
-    for i ∈ 1:m
-        bi = b[i]
+# Evaluate all basis functions on all data points once, producing an n×m design matrix.
+function _compute_design_matrix(x::Vector{Float64}, b::Vector{<:BasisFunction})
+    n, m = length(x), length(b)
+    Φ = Matrix{Float64}(undef, n, m)
+    for j ∈ 1:m
+        bj = b[j]
         for k ∈ 1:n
-            v[i] += 2 * w[k] * y[k] * bi(x[k])
+            Φ[k, j] = bj(x[k])
         end
     end
+    return Φ
+end
 
-    # formulate the convex quadratic program
+# Core solver: accepts a pre-computed design matrix Φ (n×m) and uses BLAS for M and v.
+function _fit_with_Φ(Φ::Matrix{Float64}, y::Vector{Float64}, w::Vector{Float64}, R::Matrix{Float64}, c::Union{Nothing,Vector{LinearExpressionEvaluationResult}})
+    m = size(Φ, 2)
+    WΦ = Φ .* w          # n×m: row k scaled by w[k]
+    M = Φ' * WΦ
+    M = (M + M') / 2     # symmetrize against float drift
+    v = 2 .* (Φ' * (w .* y))
+    Rsym = (R + R') / 2
+
     α = Variable(m)
     if !isnothing(c)
         constraints = [dot(c.β, α) >= c.b for c ∈ c]
-        problem = minimize(quadform(α, M) - dot(v, α) + quadform(α, R), constraints)
+        problem = minimize(quadform(α, M) - dot(v, α) + quadform(α, Rsym), constraints)
     else
-        problem = minimize(quadform(α, M) - dot(v, α) + quadform(α, R))
+        problem = minimize(quadform(α, M) - dot(v, α) + quadform(α, Rsym))
     end
     solve!(problem, SCS.Optimizer; silent=true)
     return problem.status, problem.optval, α.value
 end
 
-# example tests
-#=
-using ConditionalExpectation
-x = collect(LinRange(0.0, 1.0, 10000))
-y = -1.0 .+ x .- x.^2 .+ randn(length(x))
-w = ones(length(x))
-basis = polynomials(3)
-R = 10.0 .*ConditionalExpectation.compute_l2_regularization_matrix((0.0, 1.0), basis, 1)
-res,α = fit_optimal_parameters(x, y, w, R, basis, nothing)
-=#
-
-#=
-using ConditionalExpectation
-x = collect(LinRange(0.0, 1.0, 10000))
-y = 0.5 .+ x .+ randn(length(x))
-w = ones(length(x))
-basis = polynomials(1)
-f = MeanInterpolator()
-constr = (f >= (x -> 2.0*x^2))
-#c = ev(f(1.0) <= 1.0, basis)
-knots = collect(LinRange(0.0,1.0,10))
-C = constr(knots)
-c = [ev(c, basis)[1] for c ∈ C]
-R = 0.0 .*ConditionalExpectation.compute_l2_regularization_matrix((0.0, 1.0), basis, 1)
-res,α = fit_optimal_parameters(x, y, w, R, basis, c)
-=#
+function fit_optimal_parameters(x::Vector{Float64}, y::Vector{Float64}, w::Vector{Float64}, R::Matrix{Float64}, b::Vector{<:BasisFunction}, c::Union{Nothing,Vector{LinearExpressionEvaluationResult}})
+    n, m = length(x), length(b)
+    length(y) != n && error("x and y must have same length: $n != $(length(y))")
+    length(w) != n && error("x and w must have same length: $n != $(length(w))")
+    size(R) != (m, m) && error("R shape $(size(R)) does not match basis count ($m, $m)")
+    return _fit_with_Φ(_compute_design_matrix(x, b), y, w, R, c)
+end
