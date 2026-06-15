@@ -20,12 +20,13 @@ end
 
 # Core solver: accepts a pre-computed design matrix Φ (n×m) and uses BLAS for M and v.
 function _fit_with_Φ(Φ::Matrix{Float64}, y::Vector{Float64}, w::Vector{Float64}, R::Matrix{Float64}, c::Union{Nothing,Vector{LinearExpressionEvaluationResult}})
-    m = size(Φ, 2)
+    n, m = size(Φ)
     WΦ = Φ .* w          # n×m: row k scaled by w[k]
-    M = Φ' * WΦ
+    # Divide by n so all terms are per-sample; keeps the optimizer well-conditioned for large n.
+    M = (Φ' * WΦ) ./ n
     M = (M + M') / 2     # symmetrize against float drift
-    v = 2 .* (Φ' * (w .* y))
-    Rsym = (R + R') / 2
+    v = 2 .* (Φ' * (w .* y)) ./ n
+    Rsym = (R + R') / (2n)
 
     α = Variable(m)
     if !isnothing(c)
@@ -35,6 +36,7 @@ function _fit_with_Φ(Φ::Matrix{Float64}, y::Vector{Float64}, w::Vector{Float64
         problem = minimize(quadform(α, M) - dot(v, α) + quadform(α, Rsym))
     end
     solve!(problem, SCS.Optimizer; silent=true)
+    # optval is the mean squared error (loss per data point), not the total loss.
     return problem.status, problem.optval, α.value
 end
 
